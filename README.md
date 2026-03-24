@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 📸 Passport Photo Pro
 
 A web-based tool to generate print-ready passport photo sheets from uploaded images. Supports multiple photos, per-photo copy counts, AI background removal, image enhancement, and multi-page PDF export — all on an A4 layout at 300 DPI.
@@ -212,3 +213,6 @@ Use the red chat button in the bottom-right corner of the app to submit feedback
 ## 📄 License
 
 MIT License. See `LICENSE` for details.
+=======
+# QuickPhotos
+>>>>>>> 34e6d0d5c0fd582289b331a8002c82c3062707c9
