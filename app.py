@@ -8,14 +8,28 @@ import cloudinary.uploader
 import cloudinary.utils
 import os
 
+load_dotenv(override=True)
+
 app = Flask(__name__)
 
 REMOVE_BG_API_KEY = os.getenv("REMOVE_BG_API_KEY")
+if not REMOVE_BG_API_KEY:
+    app.logger.error("REMOVE_BG_API_KEY is missing or empty. Check .env and restart.")
+else:
+    app.logger.info("REMOVE_BG_API_KEY loaded from environment.")
+
+CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME")
+CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY")
+CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET")
+if not (CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET):
+    app.logger.error("Cloudinary credentials are missing. Check .env and restart.")
+else:
+    app.logger.info("Cloudinary credentials loaded from environment.")
 
 cloudinary.config(
-    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.getenv("CLOUDINARY_API_KEY"),
-    api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+    cloud_name=CLOUDINARY_CLOUD_NAME,
+    api_key=CLOUDINARY_API_KEY,
+    api_secret=CLOUDINARY_API_SECRET,
 )
 
 
@@ -26,6 +40,7 @@ def index():
 
 def process_single_image(input_image_bytes):
     """Remove background, enhance, and return a ready-to-paste passport PIL image."""
+    print("DEBUG: Starting background removal")
     # Step 1: Background removal
     response = requests.post(
         "https://api.remove.bg/v1.0/removebg",
@@ -33,7 +48,7 @@ def process_single_image(input_image_bytes):
         data={"size": "auto"},
         headers={"X-Api-Key": REMOVE_BG_API_KEY},
     )
-
+    print(f"DEBUG: Remove.bg response status: {response.status_code}")
     if response.status_code != 200:
         try:
             error_info = response.json()
@@ -48,6 +63,7 @@ def process_single_image(input_image_bytes):
 
     bg_removed = BytesIO(response.content)
     img = Image.open(bg_removed)
+    print("DEBUG: Background removed successfully")
 
     if img.mode in ("RGBA", "LA"):
         background = Image.new("RGB", img.size, (255, 255, 255))
@@ -56,29 +72,43 @@ def process_single_image(input_image_bytes):
     else:
         processed_img = img.convert("RGB")
 
+    print("DEBUG: Starting Cloudinary upload")
     # Step 2: Upload to Cloudinary
     buffer = BytesIO()
     processed_img.save(buffer, format="PNG")
     buffer.seek(0)
-    upload_result = cloudinary.uploader.upload(buffer, resource_type="image")
-    image_url = upload_result.get("secure_url")
-    public_id = upload_result.get("public_id")
+    try:
+        upload_result = cloudinary.uploader.upload(buffer, resource_type="image")
+        image_url = upload_result.get("secure_url")
+        public_id = upload_result.get("public_id")
+        print(f"DEBUG: Upload result: {upload_result}")
+    except Exception as e:
+        print(f"DEBUG: Cloudinary upload error: {e}")
+        raise ValueError(f"cloudinary_upload_failed:{str(e)}")
 
     if not image_url:
         raise ValueError("cloudinary_upload_failed")
 
-    # Step 3: Enhance via Cloudinary AI
-    enhanced_url = cloudinary.utils.cloudinary_url(
-        public_id,
-        transformation=[
-            {"effect": "gen_restore"},
-            {"quality": "auto"},
-            {"fetch_format": "auto"},
-        ],
-    )[0]
+    print(f"DEBUG: Cloudinary upload successful, URL: {image_url}")
 
-    enhanced_img_data = requests.get(enhanced_url).content
-    img = Image.open(BytesIO(enhanced_img_data))
+    # Step 3: Enhance via Cloudinary AI
+    print("DEBUG: Starting Cloudinary enhancement")
+    try:
+        enhanced_url = cloudinary.utils.cloudinary_url(
+            public_id,
+            transformation=[
+                {"effect": "gen_restore"},
+                {"quality": "auto"},
+                {"fetch_format": "auto"},
+            ],
+        )[0]
+        print(f"DEBUG: Enhanced URL: {enhanced_url}")
+        enhanced_img_data = requests.get(enhanced_url).content
+        img = Image.open(BytesIO(enhanced_img_data))
+        print("DEBUG: Cloudinary enhancement successful")
+    except Exception as e:
+        print(f"DEBUG: Cloudinary enhancement error: {e}")
+        raise ValueError(f"cloudinary_enhancement_failed:{str(e)}")
 
     if img.mode in ("RGBA", "LA"):
         background = Image.new("RGB", img.size, (255, 255, 255))
@@ -124,6 +154,7 @@ def process():
         images_data.append((file.read(), copies))
 
     if not images_data:
+        print("DEBUG: No images uploaded")
         return "No image uploaded", 400
 
     print(f"DEBUG: Processing {len(images_data)} image(s)")
@@ -139,12 +170,13 @@ def process():
             passport_images.append((img, copies))
         except ValueError as e:
             err_str = str(e)
+            print(f"DEBUG: ValueError caught: {err_str}")
             if "410" in err_str or "face" in err_str.lower():
                 return {"error": "face_detection_failed"}, 410
             elif "429" in err_str or "quota" in err_str.lower():
                 return {"error": "quota_exceeded"}, 429
             else:
-                print(err_str)
+                print(f"DEBUG: Returning 500 for error: {err_str}")
                 return {"error": err_str}, 500
                 
 
